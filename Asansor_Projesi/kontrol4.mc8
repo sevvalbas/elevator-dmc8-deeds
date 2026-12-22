@@ -1,0 +1,202 @@
+***** DeedsMcE Project File *****
+* If you read this message, you need to install the last version of Deeds! *
+FVR 3
+SYS 1
+CPU 1
+FCK 2
+ROM 4
+RAM 4
+PIA 0
+PIB 1
+PIC 2
+PID 3
+PIE 4
+PIF 5
+PIG 6
+PIH 7
+POA 0
+POB 1
+POC 2
+POD 3
+POE 4
+POF 5
+POG 6
+POH 7
+INT 007 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+INT 006 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+INT 005 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+INT 004 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+INT 003 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+INT 002 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+INT 001 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+INT 000 SRC 002 PRT 000 TMD 001 TIN 019 EIN 003 
+******* Project File END ********
+; ASANSOR KAT GOSTERGESI - ASAMA 4
+; Kontrol islemcisi: kat butonlarini okur, asansoru kat kat hareket ettirir,
+; durumu el sikisma (DAV/ACK) ile gosterge islemcisine gonderir.
+; ACIL butonu kesme (interrupt) uretir: asansor oldugu yerde durur,
+; DEVAM butonuna basilinca kaldigi yerden surer
+;
+; B = bulunulan kat (0-7)      C = bekleyen cagrilar (her kat bir bit)
+; D = bulunulan katin biti     E = son yon (YUKARI ya da ASAGI)
+; L = butonlarin bir onceki hali (yeni basilani ayirt etmek icin)
+;
+; DURUM bayti: bit 0-2 kat, bit 3 yukari, bit 4 asagi, bit 5 kapi acik,
+;              bit 6 acil durum
+
+CAGRI   EQU  00h        ; IA: kat butonlari
+DURUM   EQU  00h        ; OA: durum bayti (gostergeye giden veri)
+DAV     EQU  01h        ; OB bit 0: veri hazir
+ACK     EQU  01h        ; IB bit 0: gosterge veriyi aldi
+DEVAM   EQU  02h        ; IC bit 0: devam butonu
+YUKARI  EQU  08h
+ASAGI   EQU  10h
+KAPI    EQU  20h
+ACIL    EQU  40h
+SURE    EQU  85         ; katlar arasi gecis ve kapi suresi
+
+ACILF   EQU  0E000h     ; RAM: 1 ise acil durdurma istendi
+SON     EQU  0E001h     ; RAM: en son gonderilen durum bayti
+
+        ORG  0000h
+        JP   BASLA
+
+; --- Kesme programi: ACIL butonu Int hattini 0 yapinca buraya gelinir ---
+; Sadece isaret birakir. EI yapmaz: DEVAM'a kadar yeni kesme kabul edilmez
+        ORG  0038h
+        PUSH AF
+        LD   A,1
+        LD   (ACILF),A
+        POP  AF
+        RET
+
+        ORG  0100h
+BASLA:  LD   SP,0000h   ; yigin RAM'in sonundan baslar
+        LD   B,0        ; asansor zemin katta
+        LD   C,0        ; cagri yok
+        LD   D,01h
+        LD   E,YUKARI
+        LD   L,0        ; onceki okumada buton yok
+        LD   A,0
+        OUT  (DAV),A    ; henuz veri yok
+        LD   (ACILF),A  ; acil durum yok
+        EI              ; kesmeye izin ver
+
+; --- Cagri yok: katta bekle ---
+BOS:    LD   A,B
+        CALL GONDER     ; oklar ve kapi kapali
+BOS1:   CALL KONTAC     ; acil durum var mi?
+        CALL OKU
+        LD   A,C
+        OR   A
+        JP   Z,BOS1     ; cagri gelene kadar bekle
+
+; --- Ne yapilacagina karar ver ---
+KARAR:  LD   A,C
+        AND  D
+        JP   NZ,KAPIAC  ; bu kata cagri var
+        LD   A,C
+        OR   A
+        JP   Z,BOS      ; hic cagri yok
+        LD   A,E
+        CP   YUKARI
+        JP   NZ,INIYOR
+
+CIKIYOR: LD  A,C
+        CP   D          ; C > D ise ustte cagri var
+        JP   NC,CIK
+        JP   IN1
+INIYOR: LD   A,D
+        DEC  A          ; alttaki katlarin bitleri
+        AND  C
+        JP   NZ,IN1     ; altta cagri var
+
+; --- Bir kat yukari ---
+CIK:    LD   E,YUKARI
+        LD   A,B
+        OR   E
+        CALL GONDER
+        CALL BEKLE
+        INC  B
+        LD   A,D
+        ADD  A,A        ; kat bitini sola kaydir
+        LD   D,A
+        JP   KARAR
+
+; --- Bir kat asagi ---
+IN1:    LD   E,ASAGI
+        LD   A,B
+        OR   E
+        CALL GONDER
+        CALL BEKLE
+        DEC  B
+        SRL  D          ; kat bitini saga kaydir
+        JP   KARAR
+
+; --- Katta dur, kapiyi ac ---
+KAPIAC: LD   A,B
+        OR   KAPI
+        CALL GONDER
+        LD   A,D
+        CPL
+        AND  C          ; bu katin cagrisini sil
+        LD   C,A
+        CALL BEKLE
+        JP   KARAR
+
+; --- A'daki durum baytini el sikisma ile gonder ---
+GONDER: LD   (SON),A    ; son durumu hatirla
+        OUT  (DURUM),A  ; 1) veriyi hatta koy
+        LD   A,01h
+        OUT  (DAV),A    ; 2) DAV = 1: veri hazir
+GON1:   IN   A,(ACK)
+        AND  01h
+        JP   Z,GON1     ; 3) ACK = 1 olana kadar bekle
+        LD   A,0
+        OUT  (DAV),A    ; 4) DAV = 0: aldigini gordum
+GON2:   IN   A,(ACK)
+        AND  01h
+        JP   NZ,GON2    ; 5) ACK = 0 olana kadar bekle
+        RET
+
+; --- Sure kadar bekle, bu sirada butonlari okumaya devam et ---
+BEKLE:  LD   H,SURE
+BEKLE1: CALL KONTAC     ; acil durum var mi?
+        CALL OKU
+        DEC  H
+        JP   NZ,BEKLE1
+        RET
+
+; --- Acil isareti varsa DEVAM'a basilana kadar dur ---
+KONTAC: LD   A,(ACILF)
+        OR   A
+        RET  Z          ; acil durum yok
+        LD   A,(SON)
+        PUSH AF         ; durmadan onceki durumu sakla
+        AND  27h        ; kat ve kapi kalsin, oklar sonsun
+        OR   ACIL
+        CALL GONDER
+DUR:    CALL OKU        ; cagrilar kaybolmasin
+        IN   A,(DEVAM)
+        AND  01h
+        JP   Z,DUR      ; DEVAM = 1 olana kadar bekle
+        LD   A,0
+        LD   (ACILF),A
+        POP  AF
+        CALL GONDER     ; onceki durumu geri getir
+        EI              ; yeni kesmeye izin ver
+        RET
+
+; --- Yeni basilan butonlari cagri listesine ekle ---
+; Basili tutulan buton bir kez sayilir, asansoru katta kilitlemez
+OKU:    IN   A,(CAGRI)
+        PUSH DE
+        LD   D,A        ; D = butonlarin simdiki hali
+        LD   A,L
+        CPL
+        AND  D          ; simdi 1, onceden 0 olanlar
+        OR   C
+        LD   C,A
+        LD   L,D        ; simdiki hali sakla
+        POP  DE
+        RET
